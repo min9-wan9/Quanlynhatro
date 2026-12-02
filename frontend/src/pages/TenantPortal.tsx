@@ -18,6 +18,10 @@ export default function TenantPortal() {
   const [selectedInvoice, setSelectedInvoice] = useState<any>(null);
   const [showContractDetail, setShowContractDetail] = useState(false);
   const [showCheckOut, setShowCheckOut] = useState(false);
+  const [showExtendModal, setShowExtendModal] = useState(false);
+  const [extendMonths, setExtendMonths] = useState(6);
+  const [extendNote, setExtendNote] = useState('');
+  const [extendLoading, setExtendLoading] = useState(false);
   const [passwordForm, setPasswordForm] = useState({ oldPassword: '', newPassword: '', confirmPassword: '' });
   const [walletInfo, setWalletInfo] = useState({ balance: 0, isAutoPay: false });
   const [topupAmount, setTopupAmount] = useState('1000000');
@@ -80,7 +84,11 @@ export default function TenantPortal() {
             endDate: new Date(userContract.endDate).toLocaleDateString('vi-VN'),
             equipments: userContract.equipments ? userContract.equipments.split(',') : ['Điều hòa', 'Tủ lạnh', 'Giường', 'Tủ quần áo'],
             id: userContract.id,
-            status: userContract.status
+            status: userContract.status,
+            checkOutRequest: userContract.checkOutRequest || null,
+            pendingExtensionMonths: userContract.pendingExtensionMonths || null,
+            pendingExtensionNote: userContract.pendingExtensionNote || null,
+            extensionStatus: userContract.extensionStatus || null,
           });
         } else {
           setContract({
@@ -121,6 +129,9 @@ export default function TenantPortal() {
             title: inv.title,
             amount: inv.amount,
             status: inv.status,
+            room: inv.user?.contracts?.[0]?.room?.roomNumber || user?.roomNumber || '—',
+            tenant: inv.user?.fullName || user?.name || 'Khách thuê',
+            user: inv.user || user,
             dueDate: new Date(inv.dueDate).toLocaleDateString('vi-VN')
           }));
           setInvoices(mappedInvoices);
@@ -322,19 +333,78 @@ export default function TenantPortal() {
                 <div className="flex justify-between"><span className="text-slate-500">Tiền cọc:</span> <span className="font-semibold">{contract.deposit.toLocaleString()} ₫</span></div>
                 <div className="flex justify-between"><span className="text-slate-500">Thời hạn:</span> <span className="font-semibold">{contract.startDate} - {contract.endDate}</span></div>
               </div>
-              <div className="mt-6 pt-4 border-t border-slate-100 text-center">
+              {/* Status notices for Check-out / Extension */}
+              {(contract.checkOutRequest || contract.extensionStatus) && (
+                <div className="mt-4 space-y-2">
+                  {contract.checkOutRequest && (
+                    <div
+                      className={`text-xs px-3.5 py-2.5 rounded-xl border font-medium ${
+                        contract.checkOutRequest.status === 'PENDING'
+                          ? 'bg-amber-50 border-amber-200 text-amber-800'
+                          : contract.checkOutRequest.status === 'COMPLETED'
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                            : 'bg-rose-50 border-rose-200 text-rose-700'
+                      }`}
+                    >
+                      {contract.checkOutRequest.status === 'PENDING' &&
+                        `Đang chờ Chủ trọ duyệt yêu cầu trả phòng (dự kiến ${new Date(contract.checkOutRequest.moveOutDate).toLocaleDateString('vi-VN')}).`}
+                      {contract.checkOutRequest.status === 'COMPLETED' &&
+                        `Đã duyệt trả phòng — Số tiền cọc hoàn lại: ${Number(contract.checkOutRequest.refundAmount || 0).toLocaleString('vi-VN')} ₫.`}
+                      {contract.checkOutRequest.status === 'REJECTED' &&
+                        'Yêu cầu trả phòng trước đó đã bị từ chối. Bạn có thể gửi lại yêu cầu mới.'}
+                    </div>
+                  )}
+
+                  {contract.extensionStatus && (
+                    <div
+                      className={`text-xs px-3.5 py-2.5 rounded-xl border font-medium ${
+                        contract.extensionStatus === 'PENDING'
+                          ? 'bg-sky-50 border-sky-200 text-sky-800'
+                          : contract.extensionStatus === 'APPROVED'
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                            : 'bg-rose-50 border-rose-200 text-rose-700'
+                      }`}
+                    >
+                      {contract.extensionStatus === 'PENDING' &&
+                        `Đang chờ Chủ trọ duyệt xin gia hạn thêm ${contract.pendingExtensionMonths || 6} tháng.`}
+                      {contract.extensionStatus === 'APPROVED' &&
+                        `Yêu cầu gia hạn thêm ${contract.pendingExtensionMonths || ''} tháng đã được Chủ trọ chấp thuận!`}
+                      {contract.extensionStatus === 'REJECTED' &&
+                        'Yêu cầu gia hạn hợp đồng trước đó đã bị từ chối.'}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="mt-6 pt-4 border-t border-slate-100 flex flex-wrap gap-2 justify-center">
                 <button 
                   onClick={() => setShowContractDetail(true)}
-                  className="w-full sm:w-auto inline-flex items-center justify-center bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-semibold py-2 px-6 rounded-lg transition-colors"
+                  className="inline-flex items-center justify-center bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-semibold py-2 px-4 rounded-lg transition-colors text-sm"
                 >
-                  <Eye size={18} className="mr-2" /> Xem hợp đồng chính thức
+                  <Eye size={16} className="mr-1.5" /> Xem hợp đồng
                 </button>
-                <button 
-                  onClick={() => setShowCheckOut(true)}
-                  className="w-full sm:w-auto ml-0 sm:ml-3 mt-3 sm:mt-0 inline-flex items-center justify-center bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold py-2 px-6 rounded-lg transition-colors"
-                >
-                  Yêu cầu trả phòng
-                </button>
+                {contract.status !== 'TERMINATED' && (
+                  <>
+                    <button
+                      onClick={() => {
+                        setExtendMonths(6);
+                        setExtendNote('');
+                        setShowExtendModal(true);
+                      }}
+                      disabled={contract.extensionStatus === 'PENDING'}
+                      className="inline-flex items-center justify-center bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 text-emerald-700 font-semibold py-2 px-4 rounded-lg transition-colors text-sm"
+                    >
+                      Xin gia hạn phòng
+                    </button>
+                    <button 
+                      onClick={() => setShowCheckOut(true)}
+                      disabled={contract.checkOutRequest?.status === 'PENDING'}
+                      className="inline-flex items-center justify-center bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-rose-700 font-semibold py-2 px-4 rounded-lg transition-colors text-sm"
+                    >
+                      Yêu cầu trả phòng
+                    </button>
+                  </>
+                )}
               </div>
             </div>
             
@@ -441,8 +511,16 @@ export default function TenantPortal() {
                     {inv.status==='PAID' ? <CheckCircle /> : <AlertCircle />}
                   </div>
                   <div>
-                    <h4 className="font-bold text-slate-800">{inv.title}</h4>
-                    <p className="text-sm text-slate-500">Hạn chót: {inv.dueDate}</p>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h4 className="font-bold text-slate-800">{inv.title}</h4>
+                      <span className="text-[11px] font-mono bg-slate-100 text-slate-500 px-2 py-0.5 rounded">
+                        #INV-{String(inv.id).substring(0, 8).toUpperCase()}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Hạn chót: <strong className="text-slate-700">{inv.dueDate}</strong>
+                      {` • Điện: ${inv.elecUsage || 0} kWh • Nước: ${inv.waterUsage || 0} m³`}
+                    </p>
                   </div>
                 </div>
                 <div className="text-center md:text-right">
@@ -808,7 +886,7 @@ export default function TenantPortal() {
       {/* Invoice Detail Modal */}
       {selectedInvoice && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="relative max-w-md w-full">
+          <div className="relative max-w-xl w-full">
             <button 
               onClick={() => setSelectedInvoice(null)}
               className="absolute -top-3 -right-3 z-10 bg-white text-slate-500 hover:text-slate-800 p-1.5 rounded-full shadow-lg border border-slate-100 transition-colors"
@@ -835,6 +913,90 @@ export default function TenantPortal() {
             alert('Đã gửi yêu cầu trả phòng thành công');
           }}
         />
+      )}
+
+      {/* Request Contract Extension Modal */}
+      {showExtendModal && contract?.id && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-100 flex justify-between items-center bg-slate-50">
+              <h3 className="font-bold text-lg text-slate-800">Xin gia hạn hợp đồng phòng</h3>
+              <button onClick={() => setShowExtendModal(false)} className="text-slate-400 hover:text-slate-600">
+                <X size={20} />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setExtendLoading(true);
+                try {
+                  await axios.post(`/api/contracts/${contract.id}/request-extension`, {
+                    months: extendMonths,
+                    note: extendNote,
+                  });
+                  setShowExtendModal(false);
+                  fetchTenantData();
+                  alert('Đã gửi yêu cầu gia hạn đến Chủ trọ!');
+                } catch (err: any) {
+                  alert(err.response?.data?.error || 'Không thể gửi yêu cầu gia hạn.');
+                } finally {
+                  setExtendLoading(false);
+                }
+              }}
+              className="p-6 space-y-4"
+            >
+              <div>
+                <label className="block text-sm font-semibold text-slate-700 mb-2">
+                  Thời gian muốn gia hạn thêm
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {[3, 6, 12].map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setExtendMonths(m)}
+                      className={`py-2.5 rounded-xl text-sm font-bold border transition-colors ${
+                        extendMonths === m
+                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {m} tháng
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="block text-sm font-semibold text-slate-700 mb-1">
+                  Ghi chú gửi Chủ trọ (Tùy chọn)
+                </label>
+                <textarea
+                  rows={3}
+                  value={extendNote}
+                  onChange={(e) => setExtendNote(e.target.value)}
+                  placeholder="VD: Mong muốn giữ nguyên giá thuê hiện tại..."
+                  className="w-full p-3 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowExtendModal(false)}
+                  className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-sm"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={extendLoading}
+                  className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold rounded-xl text-sm"
+                >
+                  {extendLoading ? 'Đang gửi...' : 'Gửi yêu cầu gia hạn'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

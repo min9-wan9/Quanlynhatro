@@ -37,7 +37,12 @@ export class InvoicesService {
     return prisma.invoice.findMany({
       where,
       include: {
-        payments: true,
+        payments: {
+          orderBy: { paymentDate: 'desc' },
+        },
+        landlord: {
+          select: { id: true, fullName: true, phone: true, email: true },
+        },
         user: {
           include: {
             contracts: {
@@ -85,8 +90,18 @@ export class InvoicesService {
 
     const invoice = await prisma.invoice.create({
       data: {
-        ...data,
+        title: data.title,
+        amount: Number(data.amount),
+        status: data.status || 'PENDING',
+        dueDate: new Date(data.dueDate),
+        userId: data.userId,
         landlordId,
+        roomPrice: Number(data.roomPrice || 0),
+        elecUsage: Number(data.elecUsage || 0),
+        elecPrice: Number(data.elecPrice || 3500),
+        waterUsage: Number(data.waterUsage || 0),
+        waterPrice: Number(data.waterPrice || 20000),
+        otherCosts: Number(data.otherCosts || 0),
       },
     });
 
@@ -131,7 +146,9 @@ export class InvoicesService {
       status,
       roomPrice,
       elecUsage,
+      elecPrice,
       waterUsage,
+      waterPrice,
       otherCosts,
     } = data;
     const updateData: any = {};
@@ -141,7 +158,9 @@ export class InvoicesService {
     if (status !== undefined) updateData.status = status;
     if (roomPrice !== undefined) updateData.roomPrice = Number(roomPrice);
     if (elecUsage !== undefined) updateData.elecUsage = Number(elecUsage);
+    if (elecPrice !== undefined) updateData.elecPrice = Number(elecPrice);
     if (waterUsage !== undefined) updateData.waterUsage = Number(waterUsage);
+    if (waterPrice !== undefined) updateData.waterPrice = Number(waterPrice);
     if (otherCosts !== undefined) updateData.otherCosts = Number(otherCosts);
 
     const updated = await prisma.invoice.update({

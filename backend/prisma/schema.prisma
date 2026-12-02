@@ -104,9 +104,12 @@ model Contract {
   deposit      Float
   billingCycle Int            @default(1) // Chu kỳ thanh toán (tháng)
   equipments   String?
-  status       ContractStatus @default(PENDING_SIGN)
-  isActive     Boolean        @default(true)
-  createdAt    DateTime       @default(now())
+  status                 ContractStatus @default(PENDING_SIGN)
+  isActive               Boolean        @default(true)
+  pendingExtensionMonths Int?
+  pendingExtensionNote   String?
+  extensionStatus        String?
+  createdAt              DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
 
   userId String

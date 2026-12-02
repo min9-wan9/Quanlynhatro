@@ -49,7 +49,41 @@ export class ContractsController {
       if (error.message === 'FORBIDDEN') {
         return res.status(403).json({ error: 'Không có quyền gửi yêu cầu trả phòng.' });
       }
-      res.status(500).json({ error: error.message });
+      res.status(400).json({ error: error.message });
+    }
+  }
+
+  async requestExtension(req: AuthRequest, res: Response) {
+    try {
+      const contractId = req.params.id as string;
+      const result = await contractsService.requestExtension(
+        contractId,
+        req.body,
+        req.user!
+      );
+      res.json(result);
+    } catch (error: any) {
+      if (error.message === 'FORBIDDEN') {
+        return res.status(403).json({ error: 'Không có quyền gửi yêu cầu gia hạn.' });
+      }
+      res.status(400).json({ error: error.message });
+    }
+  }
+
+  async extendContract(req: AuthRequest, res: Response) {
+    try {
+      const contractId = req.params.id as string;
+      const result = await contractsService.extendContract(
+        contractId,
+        req.body,
+        req.user!
+      );
+      res.json(result);
+    } catch (error: any) {
+      if (error.message === 'FORBIDDEN') {
+        return res.status(403).json({ error: 'Không có quyền gia hạn hợp đồng này.' });
+      }
+      res.status(400).json({ error: error.message });
     }
   }
 

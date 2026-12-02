@@ -153,7 +153,7 @@ export class ContractsService {
 
     const contract = await prisma.contract.findUnique({
       where: { id: contractId },
-      include: { room: true },
+      include: { room: true, checkOutRequest: true },
     });
     if (!contract) throw new Error('Contract not found');
     if (reqUser.role === 'TENANT' && contract.userId !== reqUser.id) {
@@ -163,15 +163,35 @@ export class ContractsService {
       throw new Error('FORBIDDEN');
     }
 
-    const request = await prisma.checkOutRequest.create({
-      data: {
-        contractId,
-        moveOutDate: new Date(moveOutDate),
-        reason,
-        bankAccount,
-        status: 'PENDING',
-      },
-    });
+    if (contract.checkOutRequest?.status === 'PENDING') {
+      throw new Error('Bạn đã gửi yêu cầu trả phòng và đang chờ Chủ trọ duyệt.');
+    }
+    if (contract.checkOutRequest?.status === 'COMPLETED') {
+      throw new Error('Hợp đồng này đã hoàn tất thủ tục trả phòng.');
+    }
+
+    const request = contract.checkOutRequest
+      ? await prisma.checkOutRequest.update({
+          where: { contractId },
+          data: {
+            moveOutDate: new Date(moveOutDate),
+            reason,
+            bankAccount,
+            status: 'PENDING',
+            refundAmount: null,
+            deductions: null,
+            deductionReason: null,
+          },
+        })
+      : await prisma.checkOutRequest.create({
+          data: {
+            contractId,
+            moveOutDate: new Date(moveOutDate),
+            reason,
+            bankAccount,
+            status: 'PENDING',
+          },
+        });
 
     await auditService.log({
       actorId: reqUser.id,
@@ -185,6 +205,139 @@ export class ContractsService {
     });
 
     return request;
+  }
+
+  // Khách thuê xin gia hạn hợp đồng phòng
+  async requestExtension(
+    contractId: string,
+    data: { months?: number; note?: string },
+    reqUser: AuthUser
+  ) {
+    const contract = await prisma.contract.findUnique({
+      where: { id: contractId },
+      include: { room: true },
+    });
+    if (!contract) throw new Error('Contract not found');
+    if (reqUser.role === 'TENANT' && contract.userId !== reqUser.id) {
+      throw new Error('FORBIDDEN');
+    }
+
+    const months = Math.max(1, Number(data.months || 6));
+    const updated = await prisma.contract.update({
+      where: { id: contractId },
+      data: {
+        pendingExtensionMonths: months,
+        pendingExtensionNote: data.note?.trim() || null,
+        extensionStatus: 'PENDING',
+      },
+      include: { room: true, user: true },
+    });
+
+    await auditService.log({
+      actorId: reqUser.id,
+      actorName: reqUser.fullName,
+      actorRole: reqUser.role,
+      landlordId: contract.room.landlordId,
+      action: 'REQUEST_EXTENSION',
+      entityType: 'Contract',
+      entityId: contract.id,
+      description: `${reqUser.fullName} gửi yêu cầu gia hạn Phòng ${contract.room.roomNumber} thêm ${months} tháng`,
+    });
+
+    return updated;
+  }
+
+  // Chủ trọ gia hạn trực tiếp hoặc duyệt/từ chối yêu cầu gia hạn
+  async extendContract(
+    contractId: string,
+    data: {
+      months?: number;
+      newEndDate?: string;
+      newPrice?: number;
+      isApproved?: boolean;
+    },
+    reqUser: AuthUser
+  ) {
+    const contract = await prisma.contract.findUnique({
+      where: { id: contractId },
+      include: { room: true, user: true },
+    });
+    if (!contract) throw new Error('Contract not found');
+    if (reqUser.role === 'LANDLORD' && contract.room.landlordId !== reqUser.id) {
+      throw new Error('FORBIDDEN');
+    }
+
+    if (data.isApproved === false) {
+      const rejected = await prisma.contract.update({
+        where: { id: contractId },
+        data: { extensionStatus: 'REJECTED' },
+        include: { room: true, user: true },
+      });
+
+      await auditService.log({
+        actorId: reqUser.id,
+        actorName: reqUser.fullName,
+        actorRole: reqUser.role,
+        landlordId: contract.room.landlordId,
+        action: 'REJECT_EXTENSION',
+        entityType: 'Contract',
+        entityId: contract.id,
+        description: `${reqUser.fullName} từ chối yêu cầu gia hạn Phòng ${contract.room.roomNumber}`,
+      });
+
+      return rejected;
+    }
+
+    let nextEndDate: Date;
+    if (data.newEndDate) {
+      nextEndDate = new Date(data.newEndDate);
+    } else {
+      const months = Math.max(
+        1,
+        Number(data.months || contract.pendingExtensionMonths || 6)
+      );
+      const baseDate =
+        contract.endDate > new Date() ? new Date(contract.endDate) : new Date();
+      nextEndDate = new Date(baseDate);
+      nextEndDate.setMonth(nextEndDate.getMonth() + months);
+    }
+
+    if (Number.isNaN(nextEndDate.getTime()) || nextEndDate <= contract.startDate) {
+      throw new Error('Ngày kết thúc gia hạn không hợp lệ.');
+    }
+
+    const updated = await prisma.contract.update({
+      where: { id: contractId },
+      data: {
+        endDate: nextEndDate,
+        price:
+          data.newPrice !== undefined && Number(data.newPrice) > 0
+            ? Number(data.newPrice)
+            : contract.price,
+        status: 'ACTIVE',
+        isActive: true,
+        extensionStatus: contract.extensionStatus === 'PENDING' ? 'APPROVED' : contract.extensionStatus,
+      },
+      include: { room: true, user: true },
+    });
+
+    await prisma.room.update({
+      where: { id: contract.roomId },
+      data: { status: 'OCCUPIED' },
+    });
+
+    await auditService.log({
+      actorId: reqUser.id,
+      actorName: reqUser.fullName,
+      actorRole: reqUser.role,
+      landlordId: contract.room.landlordId,
+      action: 'EXTEND_CONTRACT',
+      entityType: 'Contract',
+      entityId: updated.id,
+      description: `${reqUser.fullName} đã gia hạn hợp đồng Phòng ${contract.room.roomNumber} đến ${nextEndDate.toLocaleDateString('vi-VN')}`,
+    });
+
+    return updated;
   }
 
   // Chủ trọ duyệt và quyết toán Check-out
