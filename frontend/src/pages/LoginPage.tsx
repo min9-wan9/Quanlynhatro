@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { Eye, EyeOff, Building2, User, KeyRound, Loader2, ArrowRight, Shield } from 'lucide-react';
+import { Eye, EyeOff, Building2, User, Loader2, ArrowRight } from 'lucide-react';
 import axios from 'axios';
 
 export default function LoginPage() {
@@ -50,27 +50,6 @@ export default function LoginPage() {
     } finally {
       setLoading(false);
     }
-  };
-
-  const autoFillAdmin = () => {
-    setTab('MANAGEMENT');
-    setError('');
-    setIdentifier('admin@nhatro.com');
-    setPassword('hashed_password');
-  };
-
-  const autoFillLandlord = (num: 1 | 2) => {
-    setTab('MANAGEMENT');
-    setError('');
-    setIdentifier(num === 1 ? 'chutro1@nhatro.com' : 'chutro2@nhatro.com');
-    setPassword('123456');
-  };
-
-  const autoFillTenant = (phone: string) => {
-    setTab('TENANT');
-    setError('');
-    setIdentifier(phone);
-    setPassword('123');
   };
 
   return (
@@ -143,7 +122,7 @@ export default function LoginPage() {
                 onChange={(e) => setIdentifier(e.target.value)}
                 required
                 className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all text-slate-800 font-medium"
-                placeholder={tab === 'MANAGEMENT' ? 'chutro1@nhatro.com hoặc admin@nhatro.com' : '0911111111'}
+                placeholder={tab === 'MANAGEMENT' ? 'Nhập email hoặc số điện thoại' : 'Nhập số điện thoại'}
               />
             </div>
 
@@ -158,7 +137,7 @@ export default function LoginPage() {
                   onChange={(e) => setPassword(e.target.value)}
                   required
                   className="w-full pl-4 pr-12 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all text-slate-800 font-medium"
-                  placeholder={tab === 'MANAGEMENT' ? '••••••••' : '123'}
+                  placeholder="••••••••"
                 />
                 <button
                   type="button"
@@ -182,49 +161,6 @@ export default function LoginPage() {
               )}
             </button>
           </form>
-
-          {/* Quick Demo Logins */}
-          <div className="mt-8 pt-6 border-t border-slate-100 text-center">
-            <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">Tài khoản Demo (Bấm để điền)</p>
-            <div className="flex flex-wrap gap-2 justify-center">
-              <button
-                type="button"
-                onClick={autoFillAdmin}
-                className="text-xs bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-semibold py-2 px-3 rounded-lg flex items-center transition-colors"
-              >
-                <Shield size={13} className="mr-1.5" /> Admin Nhật ký
-              </button>
-              <button
-                type="button"
-                onClick={() => autoFillLandlord(1)}
-                className="text-xs bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-semibold py-2 px-3 rounded-lg flex items-center transition-colors"
-              >
-                <Building2 size={13} className="mr-1.5" /> Chủ Trọ 1
-              </button>
-              <button
-                type="button"
-                onClick={() => autoFillLandlord(2)}
-                className="text-xs bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-semibold py-2 px-3 rounded-lg flex items-center transition-colors"
-              >
-                <Building2 size={13} className="mr-1.5" /> Chủ Trọ 2
-              </button>
-              <button
-                type="button"
-                onClick={() => autoFillTenant('0911111111')}
-                className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold py-2 px-3 rounded-lg flex items-center transition-colors"
-              >
-                <KeyRound size={13} className="mr-1.5" /> Khách Trọ 1
-              </button>
-              <button
-                type="button"
-                onClick={() => autoFillTenant('0933333333')}
-                className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold py-2 px-3 rounded-lg flex items-center transition-colors"
-              >
-                <KeyRound size={13} className="mr-1.5" /> Khách Trọ 2
-              </button>
-            </div>
-          </div>
-          
         </div>
       </div>
     </div>
