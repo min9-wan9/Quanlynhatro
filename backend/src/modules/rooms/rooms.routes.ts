@@ -6,6 +6,12 @@ const router = Router();
 const controller = new RoomsController();
 
 router.get('/', authenticate, authorize('ADMIN', 'LANDLORD'), controller.getAll);
+router.post(
+  '/utilities/bulk-import',
+  authenticate,
+  authorize('LANDLORD', 'ADMIN'),
+  controller.bulkImportUtilities
+);
 router.get('/:id', authenticate, authorize('ADMIN', 'LANDLORD', 'TENANT'), controller.getById);
 router.post('/', authenticate, authorize('LANDLORD', 'ADMIN'), controller.create);
 router.put('/:id', authenticate, authorize('LANDLORD', 'ADMIN'), controller.update);

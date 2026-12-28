@@ -85,4 +85,21 @@ export class RoomsController {
       res.status(500).json({ error: error.message });
     }
   }
+
+  async bulkImportUtilities(req: AuthRequest, res: Response) {
+    try {
+      const { month, year, readings } = req.body;
+      const result = await roomsService.bulkImportUtilities(
+        {
+          month: Number(month),
+          year: Number(year),
+          readings,
+        },
+        req.user!
+      );
+      res.json(result);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  }
 }

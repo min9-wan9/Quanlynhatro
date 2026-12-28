@@ -10,7 +10,9 @@ import {
   ArrowLeft,
   Loader2,
   Sparkles,
+  QrCode,
 } from 'lucide-react';
+import PaymentQRCode from '../components/PaymentQRCode';
 
 const TEST_CARD = {
   bankCode: 'NCB',
@@ -210,6 +212,24 @@ export default function VNPaySandboxPage() {
                 <p>Số thẻ: <strong className="font-mono">{TEST_CARD.cardNumber}</strong></p>
                 <p>Chủ thẻ: <strong>{TEST_CARD.cardHolder}</strong></p>
                 <p>Ngày phát hành: <strong>{TEST_CARD.issueDate}</strong> — OTP: <strong>{TEST_CARD.otp}</strong></p>
+              </div>
+
+              {/* VNPAYQR Simulator Box */}
+              <div className="bg-white border border-slate-200 rounded-xl p-4 text-center space-y-2.5">
+                <div className="flex items-center justify-center gap-1.5 text-xs font-bold text-[#005BAA]">
+                  <QrCode size={15} />
+                  <span>Mã QR VNPAYQR (Quét giả lập)</span>
+                </div>
+                <div className="inline-block p-2 border border-slate-200 rounded-xl bg-white shadow-sm">
+                  <PaymentQRCode
+                    rawPayload={`VNPAYQR|${rawParams.vnp_TxnRef}|${amountVnd}|${rawParams.vnp_OrderInfo || 'SMARTHOST'}`}
+                    alt="VNPAYQR Sandbox"
+                    className="w-36 h-36 object-contain"
+                  />
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Quét thử mã QR hoặc bấm &ldquo;Xác nhận thanh toán thành công&rdquo; bên cạnh.
+                </p>
               </div>
             </div>
 

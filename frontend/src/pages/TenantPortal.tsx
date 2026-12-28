@@ -5,6 +5,7 @@ import InvoiceDetail from '../components/InvoiceDetail';
 import ContractDetail from '../components/ContractDetail';
 import CheckOutRequestModal from '../components/CheckOutRequestModal';
 import ChatWidget from '../components/ChatWidget';
+import PaymentQRCode from '../components/PaymentQRCode';
 import { 
   LogOut, UserCircle, Home, Zap, ReceiptText, 
   Wrench, Bell, FileText, CheckCircle, AlertCircle, Camera, Send, Eye, X, Settings, Wallet, CreditCard, Loader2
@@ -772,9 +773,26 @@ export default function TenantPortal() {
                     {topupLoading ? <Loader2 size={16} className="animate-spin" /> : <CreditCard size={16} />}
                     Nạp tiền giả lập qua VNPay Sandbox
                   </button>
-                  <p className="text-[11px] text-slate-500">
-                    Hoặc chuyển khoản VietQR với nội dung: <strong className="bg-white px-1.5 py-0.5 rounded border border-sky-200 font-mono">TOPUP {user?.id}</strong>
-                  </p>
+                  <div className="mt-2 bg-white border border-sky-200 rounded-xl p-3 flex flex-col sm:flex-row items-center gap-3">
+                    <div className="p-1.5 border border-slate-200 rounded-lg bg-white shrink-0">
+                      <PaymentQRCode
+                        bankBin="970415"
+                        accountNo="0123456789"
+                        amount={Number(topupAmount) > 0 ? Number(topupAmount) : 1000000}
+                        addInfo={`TOPUP ${user?.id || ''}`}
+                        remoteQrUrl={`https://img.vietqr.io/image/970415-0123456789-compact.png?amount=${Number(topupAmount) > 0 ? Number(topupAmount) : 1000000}&addInfo=${encodeURIComponent(`TOPUP ${user?.id || ''}`)}&accountName=NGUYEN%20VAN%20A`}
+                        alt="VietQR Nạp ví"
+                        className="w-24 h-24 object-contain"
+                      />
+                    </div>
+                    <div className="text-[11px] text-slate-600 space-y-1 text-center sm:text-left">
+                      <p className="font-bold text-slate-700">Hoặc quét mã VietQR nạp vào ví:</p>
+                      <p>Ngân hàng: <strong>VietinBank (970415)</strong> — STK: <strong className="font-mono">0123456789</strong></p>
+                      <p>
+                        Nội dung CK: <strong className="bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded border border-indigo-200 font-mono">TOPUP {user?.id}</strong>
+                      </p>
+                    </div>
+                  </div>
                 </div>
 
                 <div className="flex items-center justify-between p-4 bg-slate-50 rounded-xl border border-slate-200">

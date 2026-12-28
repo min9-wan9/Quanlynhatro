@@ -1,14 +1,17 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
+import * as XLSX from 'xlsx';
 import Sidebar from '../components/Sidebar';
 import KPICard from '../components/KPICard';
 import InvoiceDetail from '../components/InvoiceDetail';
 import ContractDetail from '../components/ContractDetail';
 import CheckOutProcessModal from '../components/CheckOutProcessModal';
+import PaymentQRCode from '../components/PaymentQRCode';
 import { 
   Home, CheckCircle, Wallet, AlertCircle, Plus, RefreshCw, Eye, 
   ReceiptText, Edit, Trash2, UserPlus, X, Zap, Droplets, 
-  FileSignature, BellRing, Calculator, TrendingUp, Filter
+  FileSignature, BellRing, Calculator, TrendingUp, Filter, QrCode,
+  FileSpreadsheet, Upload, Download
 } from 'lucide-react';
 
 export default function AdminDashboard() {
@@ -29,6 +32,26 @@ export default function AdminDashboard() {
   const [selectedInvoice, setSelectedInvoice] = useState<any>(null);
   const [selectedContract, setSelectedContract] = useState<any>(null);
   const [selectedCheckOutRequest, setSelectedCheckOutRequest] = useState<any>(null);
+
+  // Utilities Excel import/export state
+  const excelInputRef = useRef<HTMLInputElement>(null);
+  const [utilityMonth, setUtilityMonth] = useState<number>(new Date().getMonth() + 1);
+  const [utilityYear, setUtilityYear] = useState<number>(new Date().getFullYear());
+  const [excelFileName, setExcelFileName] = useState('');
+  const [excelSaving, setExcelSaving] = useState(false);
+  const [excelPreviewRows, setExcelPreviewRows] = useState<Array<{
+    rowNumber: number;
+    roomNumber: string;
+    tenantName: string;
+    elecPrev: number;
+    powerNumber: number;
+    waterPrev: number;
+    waterNumber: number;
+    month: number;
+    year: number;
+    valid: boolean;
+    message: string;
+  }> | null>(null);
   
   // Forms
   const [roomForm, setRoomForm] = useState({ roomNumber: '', price: '', area: '', status: 'AVAILABLE' });
@@ -281,23 +304,206 @@ export default function AdminDashboard() {
   const handleSaveAllUtilities = async () => {
     setLoading(true);
     try {
-      const month = new Date().getMonth() + 1;
-      const year = new Date().getFullYear();
       const promises = rooms.filter(r => r.status === 'OCCUPIED').map(r => 
         axios.post(`/api/rooms/${r.id}/utilities`, {
-          month,
-          year,
+          month: utilityMonth,
+          year: utilityYear,
           powerNumber: r.elecCurr || 0,
           waterNumber: r.waterCurr || 0
         }).catch(err => console.error(err))
       );
       await Promise.all(promises);
-      alert('Đã lưu chỉ số điện nước thành công!');
+      alert(`Đã lưu chỉ số điện nước tháng ${utilityMonth}/${utilityYear} thành công!`);
       fetchData();
     } catch (error) {
       alert('Có lỗi xảy ra khi lưu chỉ số điện nước!');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const normalizeExcelHeader = (key: string) =>
+    key
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'D')
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '');
+
+  const handleDownloadUtilityTemplate = () => {
+    const occupied = rooms.filter((r) => r.status === 'OCCUPIED');
+    const targetRooms = occupied.length > 0 ? occupied : rooms;
+
+    const rows = targetRooms.map((r) => {
+      const elecOld = Number(r.elecCurr ?? r.elecPrev ?? 0);
+      const waterOld = Number(r.waterCurr ?? r.waterPrev ?? 0);
+      return {
+        'Số phòng': r.roomNumber,
+        'Khách thuê': r.tenant || '',
+        'Điện cũ (kWh)': elecOld,
+        'Điện mới (kWh)': elecOld + 50,
+        'Nước cũ (m3)': waterOld,
+        'Nước mới (m3)': waterOld + 5,
+        'Tháng': utilityMonth,
+        'Năm': utilityYear,
+      };
+    });
+
+    const worksheet = XLSX.utils.json_to_sheet(rows);
+    worksheet['!cols'] = [
+      { wch: 12 },
+      { wch: 24 },
+      { wch: 15 },
+      { wch: 15 },
+      { wch: 14 },
+      { wch: 14 },
+      { wch: 8 },
+      { wch: 8 },
+    ];
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'ChotDienNuoc');
+    XLSX.writeFile(workbook, `mau-chot-dien-nuoc-T${utilityMonth}-${utilityYear}.xlsx`);
+  };
+
+  const handleExcelFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    try {
+      const buffer = await file.arrayBuffer();
+      const workbook = XLSX.read(buffer, { type: 'array' });
+      const firstSheetName = workbook.SheetNames[0];
+      if (!firstSheetName) {
+        alert('File Excel không có sheet dữ liệu nào.');
+        return;
+      }
+      const sheet = workbook.Sheets[firstSheetName];
+      if (!sheet) return;
+
+      const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
+      if (rawRows.length === 0) {
+        alert('File Excel đang trống, không có dòng dữ liệu nào.');
+        return;
+      }
+
+      const roomMap = new Map<string, any>();
+      for (const r of rooms) {
+        roomMap.set(String(r.roomNumber).trim().toLowerCase(), r);
+      }
+
+      const parsedRows = rawRows.map((raw, idx) => {
+        const mapped: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(raw)) {
+          mapped[normalizeExcelHeader(k)] = v;
+        }
+
+        const rawRoom = String(
+          mapped.sophong ?? mapped.phong ?? mapped.roomnumber ?? mapped.room ?? ''
+        ).trim();
+        const normalizedRoom = rawRoom.replace(/^(phong|p\.?)\s*/i, '').trim().toLowerCase();
+        const matchedRoom = roomMap.get(normalizedRoom);
+
+        const powerVal = Number(
+          mapped.dienmoi ?? mapped.dienmoikwh ?? mapped.chisodien ?? mapped.powernumber ?? mapped.dien
+        );
+        const waterVal = Number(
+          mapped.nuocmoi ?? mapped.nuocmoim3 ?? mapped.chisonuoc ?? mapped.waternumber ?? mapped.nuoc
+        );
+        const rowMonthRaw = Number(mapped.thang ?? mapped.month);
+        const rowYearRaw = Number(mapped.nam ?? mapped.year);
+        const rowMonth = Number.isInteger(rowMonthRaw) && rowMonthRaw >= 1 && rowMonthRaw <= 12 ? rowMonthRaw : utilityMonth;
+        const rowYear = Number.isInteger(rowYearRaw) && rowYearRaw >= 2000 ? rowYearRaw : utilityYear;
+
+        const elecOld = matchedRoom ? Number(matchedRoom.elecCurr ?? matchedRoom.elecPrev ?? 0) : 0;
+        const waterOld = matchedRoom ? Number(matchedRoom.waterCurr ?? matchedRoom.waterPrev ?? 0) : 0;
+
+        let valid = true;
+        let message = 'Sẵn sàng nhập';
+
+        if (!matchedRoom) {
+          valid = false;
+          message = `Không tìm thấy phòng "${rawRoom || '(trống)'}" của bạn`;
+        } else if (!Number.isFinite(powerVal) || powerVal < 0 || !Number.isFinite(waterVal) || waterVal < 0) {
+          valid = false;
+          message = 'Chỉ số điện/nước mới không hợp lệ';
+        } else if (powerVal < elecOld || waterVal < waterOld) {
+          message = `Cảnh báo: Chỉ số mới nhỏ hơn số cũ (${elecOld} / ${waterOld})`;
+        }
+
+        return {
+          rowNumber: idx + 2,
+          roomNumber: matchedRoom ? matchedRoom.roomNumber : rawRoom || '(Trống)',
+          tenantName: matchedRoom?.tenant || '',
+          elecPrev: elecOld,
+          powerNumber: Number.isFinite(powerVal) ? powerVal : 0,
+          waterPrev: waterOld,
+          waterNumber: Number.isFinite(waterVal) ? waterVal : 0,
+          month: rowMonth,
+          year: rowYear,
+          valid,
+          message,
+        };
+      });
+
+      // Fill matched values immediately into table for visual preview
+      setRooms((prev) =>
+        prev.map((r) => {
+          const match = parsedRows.find(
+            (p) => p.valid && p.roomNumber.toLowerCase() === String(r.roomNumber).toLowerCase()
+          );
+          if (!match) return r;
+          return {
+            ...r,
+            elecPrev: r.elecCurr ?? r.elecPrev ?? 0,
+            waterPrev: r.waterCurr ?? r.waterPrev ?? 0,
+            elecCurr: match.powerNumber,
+            waterCurr: match.waterNumber,
+          };
+        })
+      );
+
+      setExcelFileName(file.name);
+      setExcelPreviewRows(parsedRows);
+    } catch (err) {
+      console.error(err);
+      alert('Không đọc được file Excel. Vui lòng kiểm tra đúng định dạng .xlsx, .xls hoặc .csv.');
+    }
+  };
+
+  const handleConfirmExcelImport = async () => {
+    if (!excelPreviewRows) return;
+    const validRows = excelPreviewRows.filter((r) => r.valid);
+    if (validRows.length === 0) {
+      alert('Không có dòng dữ liệu hợp lệ nào để lưu.');
+      return;
+    }
+
+    setExcelSaving(true);
+    try {
+      const res = await axios.post('/api/rooms/utilities/bulk-import', {
+        month: utilityMonth,
+        year: utilityYear,
+        readings: validRows.map((r) => ({
+          roomNumber: r.roomNumber,
+          powerNumber: r.powerNumber,
+          waterNumber: r.waterNumber,
+          month: r.month,
+          year: r.year,
+        })),
+      });
+      alert(
+        `Đã nhập thành công ${res.data?.importedCount ?? validRows.length} phòng từ Excel!` +
+          (res.data?.failedCount > 0 ? ` (${res.data.failedCount} dòng lỗi)` : '')
+      );
+      setExcelPreviewRows(null);
+      setExcelFileName('');
+      fetchData();
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'Lỗi khi lưu dữ liệu Excel vào hệ thống.');
+    } finally {
+      setExcelSaving(false);
     }
   };
 
@@ -648,15 +854,140 @@ export default function AdminDashboard() {
         {/* 3. TÍNH ĐIỆN NƯỚC */}
         {activeTab === 'utilities' && (
           <div className="bg-white rounded-xl shadow-sm border border-slate-200 animate-in fade-in slide-in-from-bottom-4 duration-500 overflow-hidden">
-            <div className="p-6 bg-indigo-50/50 border-b border-indigo-100 flex justify-between items-center">
+            <div className="p-6 bg-indigo-50/50 border-b border-indigo-100 flex flex-wrap gap-4 justify-between items-center">
               <div>
-                <h3 className="font-bold text-indigo-900 flex items-center"><Calculator className="mr-2" size={20}/> Chốt chỉ số Điện / Nước tháng 10</h3>
-                <p className="text-sm text-indigo-700 mt-1">Hệ thống sẽ tự động tính giá lũy tiến/bậc thang theo cài đặt.</p>
+                <h3 className="font-bold text-indigo-900 flex items-center">
+                  <Calculator className="mr-2" size={20}/> Chốt chỉ số Điện / Nước tháng {utilityMonth}/{utilityYear}
+                </h3>
+                <p className="text-sm text-indigo-700 mt-1">
+                  Nhập trực tiếp trên bảng hoặc tải file Excel mẫu điền sẵn để nhập hàng loạt.
+                </p>
               </div>
-              <button onClick={handleSaveAllUtilities} disabled={loading} className="bg-indigo-600 text-white font-bold py-2 px-6 rounded-lg shadow-sm hover:bg-indigo-700 transition-colors disabled:opacity-50">
-                Lưu tất cả chỉ số
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1.5 bg-white border border-indigo-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700">
+                  <span>Kỳ:</span>
+                  <select
+                    value={utilityMonth}
+                    onChange={(e) => setUtilityMonth(Number(e.target.value))}
+                    className="bg-transparent outline-none font-bold text-indigo-700"
+                  >
+                    {Array.from({ length: 12 }, (_, idx) => idx + 1).map((m) => (
+                      <option key={m} value={m}>T{m}</option>
+                    ))}
+                  </select>
+                  <span>/</span>
+                  <input
+                    type="number"
+                    min={2020}
+                    max={2100}
+                    value={utilityYear}
+                    onChange={(e) => setUtilityYear(Number(e.target.value) || new Date().getFullYear())}
+                    className="w-14 bg-transparent outline-none font-bold text-indigo-700 text-center"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleDownloadUtilityTemplate}
+                  className="bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold py-2 px-3.5 rounded-lg shadow-sm transition-colors flex items-center text-xs sm:text-sm"
+                >
+                  <Download size={16} className="mr-1.5" /> Tải mẫu Excel
+                </button>
+
+                <input
+                  ref={excelInputRef}
+                  type="file"
+                  accept=".xlsx,.xls,.csv"
+                  onChange={handleExcelFileChange}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => excelInputRef.current?.click()}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2 px-3.5 rounded-lg shadow-sm transition-colors flex items-center text-xs sm:text-sm"
+                >
+                  <Upload size={16} className="mr-1.5" /> Nhập từ Excel
+                </button>
+
+                <button
+                  onClick={handleSaveAllUtilities}
+                  disabled={loading}
+                  className="bg-indigo-600 text-white font-bold py-2 px-5 rounded-lg shadow-sm hover:bg-indigo-700 transition-colors disabled:opacity-50 text-xs sm:text-sm"
+                >
+                  Lưu tất cả chỉ số
+                </button>
+              </div>
             </div>
+
+            {/* Excel Import Preview Panel */}
+            {excelPreviewRows && (
+              <div className="m-4 p-4 rounded-xl border border-emerald-200 bg-emerald-50/60 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-sm text-emerald-900">
+                    <FileSpreadsheet className="text-emerald-600" size={20} />
+                    <div>
+                      <p className="font-bold">
+                        Xem trước dữ liệu từ file: <span className="font-mono">{excelFileName}</span>
+                      </p>
+                      <p className="text-xs text-emerald-700">
+                        Hợp lệ: <strong>{excelPreviewRows.filter((r) => r.valid).length}</strong> dòng • Lỗi/Không khớp:{' '}
+                        <strong className="text-rose-600">{excelPreviewRows.filter((r) => !r.valid).length}</strong> dòng
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExcelPreviewRows(null);
+                        setExcelFileName('');
+                        fetchData();
+                      }}
+                      className="px-3 py-1.5 bg-white border border-slate-200 text-slate-600 text-xs font-semibold rounded-lg hover:bg-slate-50"
+                    >
+                      Hủy bỏ
+                    </button>
+                    <button
+                      type="button"
+                      disabled={excelSaving || excelPreviewRows.filter((r) => r.valid).length === 0}
+                      onClick={handleConfirmExcelImport}
+                      className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold rounded-lg shadow-sm"
+                    >
+                      {excelSaving ? 'Đang lưu...' : 'Xác nhận lưu từ Excel vào CSDL'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto bg-white rounded-lg border border-emerald-100">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                      <tr>
+                        <th className="px-3 py-2">Dòng</th>
+                        <th className="px-3 py-2">Phòng</th>
+                        <th className="px-3 py-2 text-right">Điện mới (kWh)</th>
+                        <th className="px-3 py-2 text-right">Nước mới (m³)</th>
+                        <th className="px-3 py-2 text-center">Kỳ</th>
+                        <th className="px-3 py-2">Trạng thái kiểm tra</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {excelPreviewRows.map((row, idx) => (
+                        <tr key={idx} className={row.valid ? '' : 'bg-rose-50/70'}>
+                          <td className="px-3 py-2 font-mono text-slate-500">{row.rowNumber}</td>
+                          <td className="px-3 py-2 font-bold text-slate-800">P.{row.roomNumber}</td>
+                          <td className="px-3 py-2 text-right font-mono">{row.powerNumber}</td>
+                          <td className="px-3 py-2 text-right font-mono">{row.waterNumber}</td>
+                          <td className="px-3 py-2 text-center">T{row.month}/{row.year}</td>
+                          <td className={`px-3 py-2 font-semibold ${row.valid ? 'text-emerald-700' : 'text-rose-600'}`}>
+                            {row.message}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
             
             <div className="overflow-x-auto p-4">
               <table className="w-full text-left border-collapse">
@@ -768,7 +1099,8 @@ export default function AdminDashboard() {
                               </button>
                             </>
                           )}
-                          <button onClick={() => setSelectedInvoice(inv)} className="text-indigo-600 bg-indigo-50 hover:bg-indigo-100 p-1.5 rounded-md" title="Xem chi tiết"><Eye size={16} /></button>
+                          <button onClick={() => setSelectedInvoice(inv)} className="text-indigo-600 bg-indigo-50 hover:bg-indigo-100 p-1.5 rounded-md" title="Xem phiếu & Mã QR"><QrCode size={16} /></button>
+                          <button onClick={() => setSelectedInvoice(inv)} className="text-slate-600 bg-slate-100 hover:bg-slate-200 p-1.5 rounded-md" title="Xem chi tiết"><Eye size={16} /></button>
                           <button onClick={() => openEditInvoice(inv)} className="text-blue-600 bg-blue-50 hover:bg-blue-100 p-1.5 rounded-md" title="Sửa"><Edit size={16} /></button>
                           <button onClick={() => handleDeleteInvoice(inv.id)} className="text-red-600 bg-red-50 hover:bg-red-100 p-1.5 rounded-md" title="Xóa"><Trash2 size={16} /></button>
                         </div>
@@ -1279,16 +1611,25 @@ export default function AdminDashboard() {
                 if (invoiceForm.id) {
                   await axios.put(`/api/invoices/${invoiceForm.id}`, payload);
                   alert('Cập nhật hóa đơn thành công!');
+                  setShowEditInvoiceModal(false);
+                  fetchData();
                 } else {
                   if (!payload.userId) {
                     alert('Vui lòng chọn phòng / khách thuê!');
                     return;
                   }
-                  await axios.post('/api/invoices', payload);
-                  alert('Lập hóa đơn mới thành công!');
+                  const res = await axios.post('/api/invoices', payload);
+                  setShowEditInvoiceModal(false);
+                  fetchData();
+                  if (res.data) {
+                    setSelectedInvoice({
+                      ...res.data,
+                      dueDate: new Date(res.data.dueDate).toLocaleDateString('vi-VN'),
+                      room: res.data.user?.contracts?.[0]?.room?.roomNumber || '—',
+                      tenant: res.data.user?.fullName || 'Khách thuê',
+                    });
+                  }
                 }
-                setShowEditInvoiceModal(false); 
-                fetchData();
               } catch(err) {
                 alert('Có lỗi xảy ra khi lưu hóa đơn');
               }
@@ -1450,6 +1791,27 @@ export default function AdminDashboard() {
                     <option value="PARTIAL">Thu 1 phần</option>
                     <option value="OVERDUE">Quá hạn</option>
                   </select>
+                </div>
+              </div>
+
+              {/* Live QR Preview in Create / Edit Invoice Modal */}
+              <div className="bg-indigo-50/70 border border-indigo-200 rounded-xl p-3 flex items-center gap-3">
+                <div className="p-1.5 bg-white border border-indigo-100 rounded-lg shrink-0">
+                  <PaymentQRCode
+                    bankBin="970415"
+                    accountNo="0123456789"
+                    amount={Number(invoiceForm.amount || 0)}
+                    addInfo={invoiceForm.id ? `PAY ${invoiceForm.id}` : `PAY ${invoiceForm.title || 'HOADON'}`}
+                    alt="Xem trước mã QR hóa đơn"
+                    className="w-20 h-20 object-contain"
+                  />
+                </div>
+                <div className="text-xs text-slate-600 space-y-0.5">
+                  <p className="font-bold text-indigo-800">Mã QR thanh toán kèm theo hóa đơn</p>
+                  <p>Số tiền: <strong className="text-slate-800">{Number(invoiceForm.amount || 0).toLocaleString('vi-VN')} ₫</strong></p>
+                  <p className="text-[11px] text-slate-500">
+                    Sau khi lưu, phiếu hóa đơn sẽ tự động kèm mã QR VietQR & cổng VNPay Sandbox cho khách quét.
+                  </p>
                 </div>
               </div>
 

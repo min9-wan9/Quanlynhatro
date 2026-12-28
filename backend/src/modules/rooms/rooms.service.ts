@@ -180,4 +180,137 @@ export class RoomsService {
 
     return reading;
   }
+
+  async bulkImportUtilities(
+    payload: {
+      month: number;
+      year: number;
+      readings: Array<{
+        roomNumber: string;
+        powerNumber: number;
+        waterNumber: number;
+        month?: number;
+        year?: number;
+      }>;
+    },
+    reqUser: AuthUser
+  ) {
+    const defaultMonth = Number(payload.month);
+    const defaultYear = Number(payload.year);
+
+    if (
+      !Number.isInteger(defaultMonth) ||
+      defaultMonth < 1 ||
+      defaultMonth > 12 ||
+      !Number.isInteger(defaultYear) ||
+      defaultYear < 2000
+    ) {
+      throw new Error('Tháng hoặc năm chốt chỉ số không hợp lệ.');
+    }
+
+    if (!Array.isArray(payload.readings) || payload.readings.length === 0) {
+      throw new Error('Danh sách chỉ số nhập từ Excel đang trống.');
+    }
+
+    const ownedRooms = await prisma.room.findMany({
+      where: reqUser.role === 'LANDLORD' ? { landlordId: reqUser.id } : {},
+      select: { id: true, roomNumber: true, landlordId: true },
+    });
+
+    const roomByNumber = new Map<string, { id: string; roomNumber: string; landlordId: string | null }>();
+    for (const r of ownedRooms) {
+      roomByNumber.set(r.roomNumber.trim().toLowerCase(), r);
+    }
+
+    const results: Array<{
+      row: number;
+      roomNumber: string;
+      status: 'success' | 'error';
+      message: string;
+    }> = [];
+    let importedCount = 0;
+
+    for (let i = 0; i < payload.readings.length; i++) {
+      const item = payload.readings[i];
+      if (!item) continue;
+
+      const rawRoom = String(item.roomNumber ?? '').trim();
+      const normalizedRoom = rawRoom.replace(/^(phòng|phong|p\.?)\s*/i, '').trim().toLowerCase();
+      const room = roomByNumber.get(normalizedRoom);
+
+      if (!room) {
+        results.push({
+          row: i + 1,
+          roomNumber: rawRoom || '(Trống)',
+          status: 'error',
+          message: `Không tìm thấy phòng "${rawRoom}" thuộc quyền quản lý của bạn.`,
+        });
+        continue;
+      }
+
+      const powerNumber = Number(item.powerNumber);
+      const waterNumber = Number(item.waterNumber);
+      const month = item.month !== undefined && Number.isInteger(Number(item.month)) ? Number(item.month) : defaultMonth;
+      const year = item.year !== undefined && Number.isInteger(Number(item.year)) ? Number(item.year) : defaultYear;
+
+      if (!Number.isFinite(powerNumber) || powerNumber < 0 || !Number.isFinite(waterNumber) || waterNumber < 0) {
+        results.push({
+          row: i + 1,
+          roomNumber: room.roomNumber,
+          status: 'error',
+          message: 'Chỉ số điện hoặc nước không hợp lệ (phải là số >= 0).',
+        });
+        continue;
+      }
+
+      if (month < 1 || month > 12 || year < 2000) {
+        results.push({
+          row: i + 1,
+          roomNumber: room.roomNumber,
+          status: 'error',
+          message: `Tháng/năm (${month}/${year}) không hợp lệ.`,
+        });
+        continue;
+      }
+
+      const existing = await prisma.utilityReading.findFirst({
+        where: { roomId: room.id, month, year },
+      });
+
+      if (existing) {
+        await prisma.utilityReading.update({
+          where: { id: existing.id },
+          data: { powerNumber, waterNumber },
+        });
+      } else {
+        await prisma.utilityReading.create({
+          data: { roomId: room.id, month, year, powerNumber, waterNumber },
+        });
+      }
+
+      importedCount++;
+      results.push({
+        row: i + 1,
+        roomNumber: room.roomNumber,
+        status: 'success',
+        message: `Đã lưu T${month}/${year}: Điện ${powerNumber}, Nước ${waterNumber}`,
+      });
+    }
+
+    await auditService.log({
+      actorId: reqUser.id,
+      actorName: reqUser.fullName,
+      actorRole: reqUser.role,
+      landlordId: reqUser.role === 'LANDLORD' ? reqUser.id : null,
+      action: 'BULK_IMPORT_UTILITIES',
+      entityType: 'UtilityReading',
+      description: `${reqUser.fullName} đã nhập Excel chỉ số điện nước T${defaultMonth}/${defaultYear}: thành công ${importedCount}/${payload.readings.length} phòng`,
+    });
+
+    return {
+      importedCount,
+      failedCount: results.length - importedCount,
+      results,
+    };
+  }
 }

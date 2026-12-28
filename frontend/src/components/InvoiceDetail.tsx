@@ -14,6 +14,7 @@ import {
   ReceiptText,
   Clock,
 } from 'lucide-react';
+import PaymentQRCode from './PaymentQRCode';
 
 interface InvoiceProps {
   invoice: any;
@@ -473,10 +474,21 @@ export default function InvoiceDetail({ invoice, onRefresh }: InvoiceProps) {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center bg-slate-50 border border-slate-200 rounded-xl p-4">
-              <div className="flex justify-center">
+              <div className="flex flex-col items-center justify-center">
                 <div className="p-2 border border-indigo-100 rounded-xl bg-white shadow-sm inline-block">
-                  <img src={qrUrl} alt="VietQR" className="w-36 h-36 object-contain" />
+                  <PaymentQRCode
+                    bankBin={qrInfo?.bankBin || '970415'}
+                    accountNo={qrInfo?.accountNo || '0123456789'}
+                    amount={remainingAmount > 0 ? remainingAmount : totalAmount}
+                    addInfo={transferContent}
+                    remoteQrUrl={qrUrl}
+                    alt="VietQR"
+                    className="w-36 h-36 object-contain"
+                  />
                 </div>
+                <span className="text-[10px] text-slate-400 mt-1.5 font-medium">
+                  Quét bằng App Ngân hàng / MoMo / ZaloPay
+                </span>
               </div>
 
               <div className="space-y-2.5">

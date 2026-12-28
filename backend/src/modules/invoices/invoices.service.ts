@@ -78,6 +78,14 @@ export class InvoicesService {
     return invoice;
   }
 
+  private buildDynamicQrUrl(invoiceId: string, amount: number): string {
+    const bankBin = process.env.BANK_BIN || '970415';
+    const accountNo = process.env.BANK_ACCOUNT_NO || '0123456789';
+    const accountName = process.env.BANK_ACCOUNT_NAME || 'NGUYEN VAN A';
+    const addInfo = `PAY ${invoiceId}`;
+    return `https://img.vietqr.io/image/${bankBin}-${accountNo}-compact.png?amount=${amount}&addInfo=${encodeURIComponent(addInfo)}&accountName=${encodeURIComponent(accountName)}`;
+  }
+
   async createInvoice(data: any, reqUser: AuthUser) {
     const targetUser = data.userId
       ? await prisma.user.findUnique({ where: { id: data.userId } })
@@ -88,7 +96,7 @@ export class InvoicesService {
         ? reqUser.id
         : data.landlordId || targetUser?.managedById || null;
 
-    const invoice = await prisma.invoice.create({
+    let invoice = await prisma.invoice.create({
       data: {
         title: data.title,
         amount: Number(data.amount),
@@ -102,6 +110,26 @@ export class InvoicesService {
         waterUsage: Number(data.waterUsage || 0),
         waterPrice: Number(data.waterPrice || 20000),
         otherCosts: Number(data.otherCosts || 0),
+      },
+    });
+
+    const dynamicQrCode = this.buildDynamicQrUrl(invoice.id, invoice.amount);
+    invoice = await prisma.invoice.update({
+      where: { id: invoice.id },
+      data: { dynamicQrCode },
+      include: {
+        payments: true,
+        landlord: {
+          select: { id: true, fullName: true, phone: true, email: true },
+        },
+        user: {
+          include: {
+            contracts: {
+              where: { isActive: true },
+              include: { room: true },
+            },
+          },
+        },
       },
     });
 
@@ -308,6 +336,11 @@ export class InvoicesService {
               waterPrice,
               otherCosts: 0,
             },
+          });
+
+          inv = await prisma.invoice.update({
+            where: { id: inv.id },
+            data: { dynamicQrCode: this.buildDynamicQrUrl(inv.id, inv.amount) },
           });
 
           if (contract.user.isAutoPay && contract.user.walletBalance >= inv.amount) {
